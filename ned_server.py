@@ -60,7 +60,7 @@ ned_config = types.GenerateContentConfig(
     tools=[control_phone_app_or_torch, generate_image_file, generate_document_file],
 )
 
-MODEL_ID = "gemini-2.5-flash-lite"
+MODEL_ID = "gemini-3.5-flash-lite"
 chat_session = client.chats.create(model=MODEL_ID, config=ned_config)
 
 @app.get("/")
@@ -91,7 +91,7 @@ async def handle_command(text: str = Form(""), file: UploadFile = File(None)):
         res = chat_session.send_message(parts)
         return {"reply": res.text}
     except Exception as e:
-        chat_session = client.chats.create(model="gemini-2.5-flash", config=ned_config)
+        chat_session = client.chats.create(model=MODEL_ID, config=ned_config)
         try:
             res = chat_session.send_message(parts)
             return {"reply": res.text}
