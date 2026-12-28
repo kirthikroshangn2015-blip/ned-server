@@ -1,4 +1,4 @@
-import os, time
+import os, time, mimetypes
 from fastapi import FastAPI, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -51,59 +51,52 @@ def generate_document_file(title: str, content: str, doc_type: str = "pdf") -> s
         pdf.output(os.path.join("outputs", fname))
     return f"[MEDIA_FILE:doc:/outputs/{fname}]"
 
-def generate_video_file(prompt: str) -> str:
-    """Generates a short AI video clip from a prompt using Veo."""
-    fname = f"ned_vid_{int(time.time())}.mp4"
-    fpath = os.path.join("outputs", fname)
-    op = client.models.generate_videos(model="veo-2.0-generate-001", prompt=prompt)
-    while not op.done:
-        time.sleep(5)
-        op = client.operations.get(op)
-    vid = op.response.generated_videos[0].video
-    client.files.download(file=vid)
-    vid.save(fpath)
-    return f"[MEDIA_FILE:video:/outputs/{fname}]"
-
 ned_config = types.GenerateContentConfig(
     system_instruction=(
         "You are N.E.D. (Networked Electronic Dude), the user's witty 'Guy in the Chair' AI. "
-        "You analyze uploaded photos, videos, and documents, control their phone (open apps, toggle flashlight, search YouTube/Google via control_phone_app_or_torch), "
-        "and create images (generate_image_file), PDF/Word docs (generate_document_file), and videos (generate_video_file). "
-        "Always include the exact [MEDIA_FILE:...] or [PHONE_CMD:...] tag returned by tools in your reply. Keep replies short and fun."
+        "Analyze uploaded photos, videos, and documents clearly. Use control_phone_app_or_torch to open apps/torch/search, "
+        "generate_image_file for images, and generate_document_file for PDF/Word docs. Include the exact [MEDIA_FILE:...] or [PHONE_CMD:...] tag. Keep replies fast and short."
     ),
-    tools=[control_phone_app_or_torch, generate_image_file, generate_document_file, generate_video_file],
+    tools=[control_phone_app_or_torch, generate_image_file, generate_document_file],
 )
 
-available = [
-    m.name.replace("models/", "")
-    for m in client.models.list()
-    if "generateContent" in (m.supported_actions or [])
-    and not any(x in m.name for x in ["tts", "image", "embedding", "aqa", "2.5-flash"])
-]
-fast_models = [m for m in available if "flash-lite" in m or "flash" in m] or available
-chat_session = client.chats.create(model=fast_models[0], config=ned_config)
+MODEL_ID = "gemini-2.5-flash-lite"
+chat_session = client.chats.create(model=MODEL_ID, config=ned_config)
 
 @app.get("/")
 def home():
-    return {"status": "N.E.D. 24/7 Cloud Brain Online"}
+    return {"status": "N.E.D. Online"}
 
 @app.post("/command")
 async def handle_command(text: str = Form(""), file: UploadFile = File(None)):
     global chat_session
     parts = [text] if text else ["Analyze this attached file."]
-    if file is not None:
+    tmp_path = None
+    if file is not None and file.filename:
         raw = await file.read()
-        mime = file.content_type or "application/octet-stream"
-        parts.append(types.Part.from_bytes(data=raw, mime_type=mime))
+        guessed_mime, _ = mimetypes.guess_type(file.filename)
+        mime = guessed_mime or (file.content_type if file.content_type != "application/octet-stream" else "application/pdf")
+        if mime.startswith("image/") and len(raw) < 15_000_000:
+            parts.append(types.Part.from_bytes(data=raw, mime_type=mime))
+        else:
+            tmp_path = os.path.join("outputs", f"up_{int(time.time())}_{file.filename}")
+            with open(tmp_path, "wb") as f:
+                f.write(raw)
+            uploaded = client.files.upload(file=tmp_path, config={"mime_type": mime})
+            while uploaded.state.name == "PROCESSING":
+                time.sleep(2)
+                uploaded = client.files.get(name=uploaded.name)
+            parts.append(uploaded)
     try:
         res = chat_session.send_message(parts)
         return {"reply": res.text}
     except Exception as e:
-        for m in fast_models:
-            try:
-                chat_session = client.chats.create(model=m, config=ned_config)
-                res = chat_session.send_message(parts)
-                return {"reply": res.text}
-            except Exception:
-                continue
-        return {"reply": f"Server hiccup: {e}"}
+        chat_session = client.chats.create(model="gemini-2.5-flash", config=ned_config)
+        try:
+            res = chat_session.send_message(parts)
+            return {"reply": res.text}
+        except Exception as e2:
+            return {"reply": f"Upload/AI error: {e2}"}
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            os.remove(tmp_path)
