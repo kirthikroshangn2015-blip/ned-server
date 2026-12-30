@@ -52,7 +52,6 @@ def generate_document_file(title: str, content: str, doc_type: str = "pdf") -> s
     return f"[MEDIA_FILE:doc:/outputs/{fname}]"
 
 ned_config = types.GenerateContentConfig(
-        thinking_config=types.ThinkingConfig(thinking_budget=0),
     system_instruction=(
         "You are N.E.D. (Networked Electronic Dude), the user's witty 'Guy in the Chair' AI. "
         "Analyze uploaded photos, videos, and documents clearly. Use control_phone_app_or_torch to open apps/torch/search, "
